@@ -325,7 +325,7 @@ var EHM = 20, EH_FIRST = 55, EH_GAP = 95, EH_BASE = 420;             // px per m
 var EH_HIT = 4.1, EH_SMASH = 6, EH_LIVES = 3;                            // high enough that landing back in the tray after a hop is safe
 // points (kept small): 1 per 10 m, +10 for a right can on the first try (+5 after a tow), +5 for spare tape, +30 for finishing and +1 for every second under 135
 var EH_FINISH = 1500, EH_FIN_PTS = 30, EH_PAR = 135, EH_ZONE = 500, EH_FADE = 25;   // all three worlds in one drive: about 500 m each; the sky fades over 50 m where they meet                      // finish line (m from the start); finish bonus; +1 for every second under 45                          // a bump harder than HIT cracks the egg; 3 cracks or one SMASH breaks it
-var EH_DRAIN = .4, EH_MISS = 25, EH_TOW = 42, EH_TOWMS = 3400;                                      // % fuel per meter (a full tank lasts about 2½ stations); % fuel a wrong answer costs; towed back to this many meters before the stop; how long the worked answer stays up (ms)
+var EH_DRAIN = .4, EH_MISS = 25, EH_TOW = 42, EH_TOWMS = 3400, EH_BACK = 600;                                      // % fuel per meter (a full tank lasts about 2½ stations); % fuel a wrong answer costs; towed back to this many meters before the stop; how long the worked answer stays up (ms); how far it can back up (px, 30 m)
 var EH_LIP = 21, EH_LIPB = 40, EH_LX = [-50, 26];   // front lip; the back wall is taller (like a seat back) so the egg doesn't roll out going uphill
 var EH_FLOAT = .3, EH_KICK = 4, EH_CATCH = .05;                        // ...and while it's in the air it drifts along with the cart (5% a step), so it usually lands back in                                       // the egg falls 30% slower (floaty hops); bumps that jolt the buggy up launch the egg                                    // the egg rides on a shallow tray: two short lips, lots of room to roll
 // the fuel cans: three per stop, 25 m apart, starting at the stop; the question shows up as soon as the last stop is settled (at most 90 m before the first can)
@@ -539,7 +539,7 @@ function ehNewRun(seed, route){
   var G = {E:E, R:R, ground:[], built:0, car:null, wheels:[], egg:null, gas:false, brake:false, fuel:100, maxX:0, dist:0,
            station:0, paused:true, over:false, why:'', cracked:null, slow:0, flip:0, camX:0, camY:0, run:0, t:0, quiz:null, loop:false,
            right:0, asked:0, puffs:[], acc:0, dmg:0, steps:0, lastHit:-99, shake:0, pts:0, clock:0, started:false, finBonus:0,
-           hb:0, fin50:false, st:null, tries:0, towing:false, hopReq:false, lastHop:-99, softTo:0, wd:WD, wi:0, wiMax:0, fx:{}};
+           hb:0, fin50:false, st:null, tries:0, towing:false, front:0, hopReq:false, lastHop:-99, softTo:0, wd:WD, wi:0, wiMax:0, fx:{}};
   var x0 = 8 * EHM, gy = ehY(R, x0), grp = Mt.Body.nextGroup(true);
   var cf = {group:grp};
   var chassis = Mt.Bodies.rectangle(x0, gy - 62, 128, 22, {collisionFilter:cf, chamfer:{radius:8}});
@@ -559,7 +559,7 @@ function ehNewRun(seed, route){
   G.car = car; G.wheels = wheels; G.egg = egg; G.maxX = x0; G.x0 = x0;
   // where everything sits, measured from the road under the buggy: used to set it down again after a tow
   function rel(b){ return {x:b.position.x - x0, y:b.position.y - gy}; }
-  G.home = {car:rel(car), wheels:wheels.map(rel), egg:rel(egg)};
+  G.home = {car:rel(car), wheels:wheels.map(rel), egg:rel(egg)}; G.front = x0;
   ehBuild(G, x0 + 2600);
   for(k = 0; k < 90; k++) Mt.Engine.update(E, 1000 / 60);   // let the buggy settle on its wheels and the egg in its tray before the start
   G.maxX = car.position.x; G.x0 = car.position.x;
@@ -683,7 +683,7 @@ function ehStep(G){
     var go = G.gas && G.fuel > 0, back = G.brake;
     G.wheels.forEach(function(w){
       if(go) Mt.Body.setAngularVelocity(w, w.angularVelocity + ((G.turbo > 0 ? .9 : .56) - w.angularVelocity) * (G.turbo > 0 ? .18 : .1));
-      else if(back) Mt.Body.setAngularVelocity(w, w.angularVelocity + (-.3 - w.angularVelocity) * .12);
+      else if(back) Mt.Body.setAngularVelocity(w, w.angularVelocity + (-.3 * Math.max(0, Math.min(1, ehRoom(G) / 150)) - w.angularVelocity) * .12);   // the wheels stop turning back at the limit
     });
     if(go) Mt.Body.setAngularVelocity(car, car.angularVelocity - .0005);        // gas lifts the nose a little
     if(back) Mt.Body.setAngularVelocity(car, car.angularVelocity + .0005);
@@ -716,6 +716,7 @@ function ehStep(G){
     }
   }
   G.lastVy = car.velocity.y;
+  ehBackstop(G);
   // keep speeds sane so nothing tunnels through the road
   if(car.speed > 24) Mt.Body.setVelocity(car, {x:car.velocity.x * .96, y:car.velocity.y * .96});
   if(G.over) return;
@@ -855,10 +856,14 @@ function ehWrong(G, S, k){
 }
 function ehTow(G){                                      // back to just before the same stop, standing still, egg in the tray
   if(!G.towing || G.over) return;
-  var Mt = Matter, O = $('#eOver'), car = G.car, k;
+  var O = $('#eOver');
   G.towing = false; O.className = 'fover'; O.innerHTML = '';
   if(G.fuel <= 0){ ehHud(); ehEnd(G, 'fuel'); return; }
-  var x = Math.max(8, ehStationM(G.R, G.station) - EH_TOW) * EHM, gy = ehY(G.R, x);
+  ehPlace(G);
+  ehHud();
+}
+function ehPlace(G){                                    // set the buggy down on the level road just before its next stop
+  var Mt = Matter, car = G.car, k, x = Math.max(8, Math.min(ehStationM(G.R, G.station), ehStationM(G.R, G.R.st.length - 1) + EH_GAP) - EH_TOW) * EHM, gy = ehY(G.R, x);
   // lay the road again around that spot (the part behind the buggy has been tidied away)
   Mt.Composite.remove(G.E.world, G.ground); G.ground = [];
   G.built = Math.max(-400, -400 + Math.floor((x - 1100) / 30) * 30);
@@ -868,12 +873,25 @@ function ehTow(G){                                      // back to just before t
   put(G.egg, x + G.home.egg.x, gy + G.home.egg.y);
   ehBuild(G, x + 2600);
   for(k = 0; k < 60; k++) Mt.Engine.update(G.E, 1000 / 60);      // settle (still paused, so nothing can crack)
-  G.st = G.lastSt = null;                                 // ehCans puts up a new question for the same stop
+  G.front = x; G.st = G.lastSt = null;                                 // ehCans puts up a new question for the same stop
   G.hopReq = G.hopAir = G.hopBoost = false; G.softTo = G.steps; G.lastHit = G.steps + 75; G.lastVy = car.velocity.y;
      // (no cracks in the first 2.5 seconds, while pulling away, same as at the start)
   G.slow = G.flip = 0; G.puffs = []; G.acc = 0; G.drawn = false; G.paused = false;
   G.gas = !!G.hgas; G.brake = !!G.hbrake;                 // keys still held down keep working
   ehHud();
+}
+/* backing up is only for getting a run at a hill: the buggy slows to a stop 30 m behind the furthest spot it has reached
+   (and just behind the starting line), so it can never roll off the back end of the road */
+function ehRoom(G){ return G.car.position.x - Math.max(100, G.front - EH_BACK); }         // px left to back up
+function ehBackstop(G){
+  var Mt = Matter, car = G.car, x = car.position.x;
+  G.front = Math.max(G.front, x);
+  var room = ehRoom(G), slowest = room > 0 ? -room * .06 : Math.min(2, -room * .06);        // the closer to the limit, the slower it may go back; past it, ease forward
+  if(car.velocity.x < slowest){
+    var dv = slowest - car.velocity.x;                  // the egg is slowed along with the buggy, so it isn't jolted
+    [car].concat(G.wheels, G.cracked ? [] : [G.egg]).forEach(function(b){ Mt.Body.setVelocity(b, {x:b.velocity.x + dv, y:b.velocity.y}); });
+  }
+  if(!G.over && car.position.y > ehY(G.R, x) + 160) ehPlace(G);   // safety net: if it ever gets under the road, put it back on top
 }
 function ehTapes(G){                                   // grab a floating roll of tape: it fixes one crack
   var car = G.car;
