@@ -111,6 +111,11 @@ button{cursor:pointer}
 .equiz{background:#fff;border-radius:24px;padding:1em 1.6em 1.1em;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.3);animation:cdpop .35s ease-out both;color:var(--ink)}
 .eqh{font-weight:900;color:#dc2626;font-size:1em}
 .eqq{font-size:2.1em;font-weight:900;margin:.15em 0 .45em;white-space:nowrap}
+.ewrong{font-size:var(--fs);max-width:94%}
+.ehow{font-size:1.45em;font-weight:800}
+.ehow span{white-space:nowrap}
+.ehow b{color:var(--ok)}
+.eqh s{font-size:1.3em}
 .eqc{display:flex;gap:.6em;justify-content:center}
 .eqc button{position:relative;min-width:3.6em;font-size:1.6em;font-weight:900;padding:.25em .5em;border-radius:16px;border:3px solid var(--line);border-bottom-width:6px;background:#fff;color:var(--ink)}
 .eqc button small{position:absolute;top:.2em;left:.45em;font-size:.4em;color:var(--mut)}
@@ -307,7 +312,9 @@ function sBad(){ gTone(140, .35, 'sawtooth', .12); gTone(110, .4, 'square', .06,
    The buggy burns fuel as it goes. At every fuel stop a percent question pops up ("40% of 70 = ?") and three numbered
    fuel cans wait ahead: one sits on the road, one floats low, one floats high (mixed up every stop). No stopping: grab the
    right one. On the road: drive into it (hop over a wrong one). Low: TAP hop (↑ / Space / the hop pad). High: HOLD hop.
-   Right can = a full tank. Wrong can = you LOSE 20% of your fuel. Miss all three = no fuel at all.
+   Right can = a full tank, and you may drive on. NOBODY GETS PAST A STOP WITHOUT THE RIGHT CAN: a wrong can (or missing all
+   three) costs 25% of your fuel, shows how to work it out, and tows the buggy back to try that stop again with a NEW question.
+   So finishing always takes a right answer at every one of the stops. With no fuel left the run is over (no hopping along on empty).
    Rolls of tape float over the road between stops: hop up and grab one to fix a crack in the egg.
    The run ends when the egg cracks, the buggy flips, or the fuel runs out. Score = how far you got.
    One long drive through all three worlds: sunny hills, then slippery snow, then night. 1 player (beat your best) or
@@ -316,13 +323,13 @@ function sBad(){ gTone(140, .35, 'sawtooth', .12); gTone(110, .4, 'square', .06,
    ===================================================================================================== */
 var EHM = 20, EH_FIRST = 55, EH_GAP = 95, EH_BASE = 420;             // px per meter, first station (m), meters between stations (5 stops fit in 500 m), ground line
 var EH_HIT = 4.1, EH_SMASH = 6, EH_LIVES = 3;                            // high enough that landing back in the tray after a hop is safe
-// points (kept small): 1 per 10 m, +10 for a right can, +5 for spare tape, +30 for finishing and +1 for every second under 135
+// points (kept small): 1 per 10 m, +10 for a right can on the first try (+5 after a tow), +5 for spare tape, +30 for finishing and +1 for every second under 135
 var EH_FINISH = 1500, EH_FIN_PTS = 30, EH_PAR = 135, EH_ZONE = 500, EH_FADE = 25;   // all three worlds in one drive: about 500 m each; the sky fades over 50 m where they meet                      // finish line (m from the start); finish bonus; +1 for every second under 45                          // a bump harder than HIT cracks the egg; 3 cracks or one SMASH breaks it
-var EH_DRAIN = .4, EH_MISS = 20;                                      // % fuel per meter (a full tank lasts about 2½ stations); % fuel a wrong answer costs
+var EH_DRAIN = .4, EH_MISS = 25, EH_TOW = 42, EH_TOWMS = 3400;                                      // % fuel per meter (a full tank lasts about 2½ stations); % fuel a wrong answer costs; towed back to this many meters before the stop; how long the worked answer stays up (ms)
 var EH_LIP = 21, EH_LIPB = 40, EH_LX = [-50, 26];   // front lip; the back wall is taller (like a seat back) so the egg doesn't roll out going uphill
 var EH_FLOAT = .3, EH_KICK = 4, EH_CATCH = .05;                        // ...and while it's in the air it drifts along with the cart (5% a step), so it usually lands back in                                       // the egg falls 30% slower (floaty hops); bumps that jolt the buggy up launch the egg                                    // the egg rides on a shallow tray: two short lips, lots of room to roll
 // the fuel cans: three per stop, 25 m apart, starting at the stop; the question shows up as soon as the last stop is settled (at most 90 m before the first can)
-var EH_CANS = 3, EH_CGAP = 25, EH_ASK = 90, EH_CANH = 42, EH_RIGHT = 10;
+var EH_CANS = 3, EH_CGAP = 25, EH_ASK = 90, EH_CANH = 42, EH_RIGHT = 10, EH_RETRY = 5;
 // can heights: where the middle of each can floats above the road (px): on the road, low (a tap hop), high (a held hop)
 // the buggy's middle rides about EH_CARH above the road; a floating can is grabbed when the buggy's middle passes within EH_GRAB of it
 var EH_CARH = 46, EH_LV = [0, 132, 190], EH_GRAB = 38;
@@ -532,7 +539,7 @@ function ehNewRun(seed, route){
   var G = {E:E, R:R, ground:[], built:0, car:null, wheels:[], egg:null, gas:false, brake:false, fuel:100, maxX:0, dist:0,
            station:0, paused:true, over:false, why:'', cracked:null, slow:0, flip:0, camX:0, camY:0, run:0, t:0, quiz:null, loop:false,
            right:0, asked:0, puffs:[], acc:0, dmg:0, steps:0, lastHit:-99, shake:0, pts:0, clock:0, started:false, finBonus:0,
-           hb:0, fin50:false, st:null, hopReq:false, lastHop:-99, softTo:0, wd:WD, wi:0, wiMax:0, fx:{}};
+           hb:0, fin50:false, st:null, tries:0, towing:false, hopReq:false, lastHop:-99, softTo:0, wd:WD, wi:0, wiMax:0, fx:{}};
   var x0 = 8 * EHM, gy = ehY(R, x0), grp = Mt.Body.nextGroup(true);
   var cf = {group:grp};
   var chassis = Mt.Bodies.rectangle(x0, gy - 62, 128, 22, {collisionFilter:cf, chamfer:{radius:8}});
@@ -550,6 +557,9 @@ function ehNewRun(seed, route){
   var egg = Mt.Bodies.fromVertices(x0 - 12, gy - 94, [ev], {friction:.45, frictionStatic:.6, restitution:.85, density:.0007, label:'egg'});
   Mt.Composite.add(E.world, [car].concat(wheels, cons, [egg]));
   G.car = car; G.wheels = wheels; G.egg = egg; G.maxX = x0; G.x0 = x0;
+  // where everything sits, measured from the road under the buggy: used to set it down again after a tow
+  function rel(b){ return {x:b.position.x - x0, y:b.position.y - gy}; }
+  G.home = {car:rel(car), wheels:wheels.map(rel), egg:rel(egg)};
   ehBuild(G, x0 + 2600);
   for(k = 0; k < 90; k++) Mt.Engine.update(E, 1000 / 60);   // let the buggy settle on its wheels and the egg in its tray before the start
   G.maxX = car.position.x; G.x0 = car.position.x;
@@ -617,7 +627,7 @@ function ehHud(){
   if(G.shownDmg !== G.dmg){ G.shownDmg = G.dmg; $('#eEggs').innerHTML = [0, 1, 2].map(function(i){ var left = EH_LIVES - G.dmg; return '<i' + (i < left ? (left === 1 ? ' class="last"' : '') : ' class="gone"') + '>🥚</i>'; }).join(''); }
   var f = Math.max(0, Math.round(G.fuel)), F = $('#eFuel');
   // the tick on the gauge = the fuel it takes to reach the next pump (or the finish); left of the tick = you won't make it on gas alone
-  var tgt = Math.min(ehStationM(G.R, G.station) * EHM, G.x0 + EH_FINISH * EHM), need = Math.max(0, (tgt - G.car.position.x) / EHM * ehDrain(G));
+  var tgt = Math.min(ehStationM(G.R, G.station) * EHM, G.x0 + EH_FINISH * EHM), need = G.tries ? 0 : Math.max(0, (tgt - G.car.position.x) / EHM * ehDrain(G));
   var short = !G.over && G.fuel < need - .5;
   F.querySelector('i').style.width = f + '%';
   F.querySelector('u').style.left = Math.min(100, need) + '%';
@@ -712,7 +722,7 @@ function ehStep(G){
   // distance and fuel
   if(car.position.x > G.maxX){
     var dx = car.position.x - G.maxX; G.maxX = car.position.x;
-    if(!(G.turbo > 0)) G.fuel = Math.max(0, G.fuel - dx / EHM * ehDrain(G));   // turbo runs free
+    if(!(G.turbo > 0) && !G.tries) G.fuel = Math.max(0, G.fuel - dx / EHM * ehDrain(G));   // turbo runs free, and so does a second try (only wrong answers cost fuel there)
     G.dist = Math.max(0, Math.floor((G.maxX - G.x0) / EHM));
   }
   ehBuild(G, car.position.x + 2600);
@@ -813,14 +823,56 @@ function ehStreak(G, ok){                               // right answers in a ro
   gTone(392, .1, 'sawtooth', .07); gTone(523, .1, 'sawtooth', .07, .08); gTone(784, .25, 'sawtooth', .07, .16);
   return true;
 }
+function ehHow(Q){                                      // how to work it out in your head (two short steps; each stays on one line)
+  var p = '<span class="hp">', w = '<span class="hw">' + Q.W + '</span>', one = Q.p % 25 === 0 ? 25 : Q.p < 10 ? 1 : 10, v = Q.W * one / 100, n = Q.p / one;
+  var last = ' = <b>' + Q.ans + '</b>', a = p + one + '%</span> of ' + w, how = w + ' ÷ ' + 100 / one;
+  return n === 1 ? '<span>' + a + '</span> <span>= ' + how + last + '</span>'
+                 : '<span>' + a + ' = ' + v + '</span> &nbsp;→&nbsp; <span>' + n + ' × ' + v + last + '</span>';
+}
 function ehGot(G, S, k){
   var Q = S.Q, ok = k >= 0 && S.cans[k].v === Q.ans;
-  S.done = true; S.got = k; S.ok = ok; G.station = S.i + 1;
+  S.done = true; S.got = k; S.ok = ok;
   ehAsk(G);
   var turbo = ehStreak(G, ok), tb = turbo ? ' &nbsp;🔥 TURBO!' : '';
-  if(ok){ G.fuel = 100; G.right++; G.pts += EH_RIGHT; sWin(); ehToast('<span class="ok">✓ ' + Q.p + '% of ' + Q.W + ' = ' + Q.ans + ' &nbsp;⛽ 100% &nbsp;⭐ +' + EH_RIGHT + tb + '</span>', turbo ? 2200 : 1600); }
-  else if(k >= 0){ G.fuel = Math.max(0, G.fuel - EH_MISS); sMiss(); ehToast('<span class="bad">✗ ' + S.cans[k].v + ' &nbsp;' + Q.p + '% of ' + Q.W + ' = ' + Q.ans + ' &nbsp;⛽ −' + EH_MISS + '%</span>', 2600); }
-  else { sMiss(); ehToast('<span class="bad">Missed the fuel! ' + Q.p + '% of ' + Q.W + ' = ' + Q.ans + '</span>', 2600); }
+  if(ok){
+    var pt = G.tries ? EH_RETRY : EH_RIGHT;
+    G.station = S.i + 1; G.tries = 0; G.fuel = 100; G.right++; G.pts += pt; sWin();
+    ehToast('<span class="ok">✓ ' + Q.p + '% of ' + Q.W + ' = ' + Q.ans + ' &nbsp;⛽ 100% &nbsp;⭐ +' + pt + tb + '</span>', turbo ? 2200 : 1600);
+  } else ehWrong(G, S, k);
+  ehHud();
+}
+/* a wrong can, or no can at all: the stop is NOT passed. Freeze, show how to work it out, then tow the buggy back for a new question */
+function ehWrong(G, S, k){
+  var Q = S.Q, O = $('#eOver');
+  G.tries++; G.turbo = 0; G.fuel = Math.max(0, G.fuel - EH_MISS); sMiss();
+  G.paused = true; G.towing = true; G.gas = G.brake = false;
+  var t = $('#eToast'); if(t) t.classList.remove('on');
+  O.className = 'fover on';
+  O.innerHTML = '<div class="equiz ewrong"><div class="eqh">' + (k >= 0 ? '<s>' + S.cans[k].v + '</s>' : 'Missed the fuel') + ' &nbsp;⛽ −' + EH_MISS + '%</div>' +
+    '<div class="eqq"><span class="hp">' + Q.p + '%</span> of <span class="hw">' + Q.W + '</span> = ' + Q.ans + '</div>' +
+    '<div class="ehow">' + ehHow(Q) + '</div></div>';
+  setTimeout(function(){ if(state.eg === G && state.screen === 'egg') ehTow(G); }, EH_TOWMS);
+}
+function ehTow(G){                                      // back to just before the same stop, standing still, egg in the tray
+  if(!G.towing || G.over) return;
+  var Mt = Matter, O = $('#eOver'), car = G.car, k;
+  G.towing = false; O.className = 'fover'; O.innerHTML = '';
+  if(G.fuel <= 0){ ehHud(); ehEnd(G, 'fuel'); return; }
+  var x = Math.max(8, ehStationM(G.R, G.station) - EH_TOW) * EHM, gy = ehY(G.R, x);
+  // lay the road again around that spot (the part behind the buggy has been tidied away)
+  Mt.Composite.remove(G.E.world, G.ground); G.ground = [];
+  G.built = Math.max(-400, -400 + Math.floor((x - 1100) / 30) * 30);
+  function put(b, px, py){ Mt.Body.setAngle(b, 0); Mt.Body.setPosition(b, {x:px, y:py}); Mt.Body.setVelocity(b, {x:0, y:0}); Mt.Body.setAngularVelocity(b, 0); }
+  put(car, x + G.home.car.x, gy + G.home.car.y);
+  G.wheels.forEach(function(w, i){ put(w, x + G.home.wheels[i].x, gy + G.home.wheels[i].y); });
+  put(G.egg, x + G.home.egg.x, gy + G.home.egg.y);
+  ehBuild(G, x + 2600);
+  for(k = 0; k < 60; k++) Mt.Engine.update(G.E, 1000 / 60);      // settle (still paused, so nothing can crack)
+  G.st = G.lastSt = null;                                 // ehCans puts up a new question for the same stop
+  G.hopReq = G.hopAir = G.hopBoost = false; G.softTo = G.steps; G.lastHit = G.steps + 75; G.lastVy = car.velocity.y;
+     // (no cracks in the first 2.5 seconds, while pulling away, same as at the start)
+  G.slow = G.flip = 0; G.puffs = []; G.acc = 0; G.drawn = false; G.paused = false;
+  G.gas = !!G.hgas; G.brake = !!G.hbrake;                 // keys still held down keep working
   ehHud();
 }
 function ehTapes(G){                                   // grab a floating roll of tape: it fixes one crack
@@ -839,7 +891,7 @@ function ehTapes(G){                                   // grab a floating roll o
   });
 }
 function ehHop(G){                                      // a hop: only from the ground, and not twice in a row
-  if(G.over || G.paused || !G.started || G.steps - G.lastHop < 24) return;
+  if(G.over || G.paused || !G.started || G.fuel <= 0 || G.steps - G.lastHop < 24) return;   // an empty tank can't hop
   var Mt = Matter, car = G.car, R = G.R, down = 0;
   G.wheels.forEach(function(w){ if(ehY(R, w.position.x) - (w.position.y + 21) < 10) down++; });
   if(!down) return;
@@ -1138,7 +1190,7 @@ function ehStop(c, G, i){                              // a fuel stop: a sign, t
   if(i < G.station && !S) return;
   c.save(); c.translate(sx, sy);
   c.fillStyle = '#94a3b8'; c.fillRect(-4, -120, 8, 120);
-  c.fillStyle = S && S.done ? '#16a34a' : '#dc2626'; c.beginPath(); if(c.roundRect) c.roundRect(-54, -150, 108, 36, 8); else c.rect(-54, -150, 108, 36); c.fill();
+  c.fillStyle = S && S.done && S.ok ? '#16a34a' : '#dc2626'; c.beginPath(); if(c.roundRect) c.roundRect(-54, -150, 108, 36, 8); else c.rect(-54, -150, 108, 36); c.fill();
   c.fillStyle = '#fff'; c.font = '900 20px ui-rounded, system-ui, sans-serif'; c.textAlign = 'center';
   c.fillText(S && S.done ? (S.ok ? '✓' : '✗') : S ? S.Q.p + '% of ' + S.Q.W : '⛽ ' + (i + 1), 0, -125);
   c.restore();
